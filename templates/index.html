@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мониторинг настроений · Путешествия</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+  <style>
+    /* ── Reset ─────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #F5F3EE;
+      --surface:     #FFFFFF;
+      --border:      #E3E1D9;
+      --text:        #1A1A1A;
+      --text-2:      #4A4A4A;
+      --text-3:      #909090;
+      --header-bg:   #141927;
+      --accent:      #2563EB;
+      --shadow-sm:   0 1px 3px rgba(0,0,0,.07);
+      --shadow:      0 2px 10px rgba(0,0,0,.10);
+      --r:           8px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+
+      /* z-index scale */
+      --z-sticky:  100;
+      --z-toast:   400;
+    }
+
+    html { font-size: 15px; scroll-behavior: smooth; }
+    body  { background: var(--bg); color: var(--text); font-family: var(--font);
+            line-height: 1.55; min-height: 100vh; }
+    a     { color: inherit; text-decoration: none; }
+
+    /* ── Header ─────────────────────────────────────────────────────── */
+    header {
+      background: var(--header-bg);
+      color: #E8E5DC;
+    }
+
+    .h-inner {
+      max-width: 900px; margin: 0 auto; padding: 0 20px;
+    }
+
+    .h-top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 20px 0 16px;
+    }
+
+    .h-logo {
+      display: flex; align-items: center; gap: 12px;
+    }
+
+    .h-logo-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: rgba(255,255,255,.08);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.2rem; flex-shrink: 0;
+    }
+
+    .h-logo h1 {
+      font-size: 1rem; font-weight: 700; color: #fff;
+      letter-spacing: -.01em; line-height: 1.25;
+    }
+
+    .h-logo p {
+      font-size: .72rem; color: rgba(232,229,220,.5); margin-top: 2px;
+    }
+
+    .h-right {
+      display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+    }
+
+    .h-meta {
+      font-size: .7rem; color: rgba(232,229,220,.45);
+      text-align: right; line-height: 1.4;
+    }
+
+    .btn-refresh {
+      background: rgba(255,255,255,.08);
+      color: rgba(232,229,220,.85);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 7px;
+      padding: 7px 13px;
+      font-size: .78rem;
+      font-family: var(--font);
+      cursor: pointer;
+      transition: background .15s, color .15s;
+      white-space: nowrap;
+    }
+    .btn-refresh:hover   { background: rgba(255,255,255,.15); color: #fff; }
+    .btn-refresh:disabled { opacity: .45; cursor: not-allowed; }
+
+    .h-stats {
+      border-top: 1px solid rgba(255,255,255,.07);
+      padding: 8px 0;
+      display: flex; gap: 20px;
+      font-size: .7rem; color: rgba(232,229,220,.4);
+    }
+    .h-stats strong { color: rgba(232,229,220,.75); font-weight: 600; }
+
+    /* ── Tab nav (inside header) ────────────────────────────────────── */
+    .tab-nav {
+      border-top: 1px solid rgba(255,255,255,.07);
+    }
+    .tab-list {
+      display: flex; gap: 0;
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      font-family: var(--font);
+      font-size: .8rem;
+      font-weight: 600;
+      color: rgba(232,229,220,.4);
+      padding: 10px 18px 8px;
+      cursor: pointer;
+      transition: color .15s, border-color .15s;
+      letter-spacing: .01em;
+    }
+    .tab-btn:hover  { color: rgba(232,229,220,.75); }
+    .tab-btn.active { color: #fff; border-bottom-color: #4F9CF9; }
+
+    /* ── Filter bar ─────────────────────────────────────────────────── */
+    .filter-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: var(--z-sticky);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .f-inner {
+      max-width: 900px; margin: 0 auto; padding: 9px 20px;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+
+    .f-label {
+      font-size: .7rem; color: var(--text-3); font-weight: 600;
+      text-transform: uppercase; letter-spacing: .04em; white-space: nowrap;
+    }
+
+    .pills {
+      display: flex; gap: 5px; flex-wrap: wrap; flex: 1;
+    }
+
+    .pill {
+      font-size: .7rem; font-weight: 600;
+      padding: 3px 10px; border-radius: 999px;
+      border: 1.5px solid var(--border);
+      cursor: pointer; user-select: none;
+      transition: all .15s; white-space: nowrap;
+      color: var(--text-3);
+      background: transparent;
+    }
+    .pill:hover      { border-color: #aaa; color: var(--text-2); }
+    .pill.is-active  { color: #fff !important; }
+
+    .search-wrap {
+      position: relative; flex-shrink: 0;
+    }
+    .search-icon {
+      position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+      font-size: .8rem; pointer-events: none; color: var(--text-3);
+    }
+    .search-input {
+      background: var(--bg); border: 1.5px solid var(--border);
+      border-radius: 7px; padding: 5px 10px 5px 28px;
+      font-size: .8rem; font-family: var(--font);
+      color: var(--text); width: 185px; outline: none;
+      transition: border-color .15s;
+    }
+    .search-input::placeholder { color: var(--text-3); }
+    .search-input:focus { border-color: var(--accent); }
+
+    /* ── Feed main ──────────────────────────────────────────────────── */
+    main {
+      max-width: 900px; margin: 0 auto; padding: 26px 20px 80px;
+    }
+
+    /* ── Date group ─────────────────────────────────────────────────── */
+    .dg { margin-bottom: 30px; }
+    .dg-header {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 11px;
+    }
+    .dg-date {
+      font-size: .7rem; font-weight: 700; color: var(--text-3);
+      text-transform: uppercase; letter-spacing: .07em; white-space: nowrap;
+    }
+    .dg-line { flex: 1; height: 1px; background: var(--border); }
+    .dg-count { font-size: .68rem; color: var(--text-3); white-space: nowrap; }
+
+    /* ── Card ────────────────────────────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--sc, #4B5563);
+      border-radius: 0 var(--r) var(--r) 0;
+      padding: 13px 16px 12px;
+      margin-bottom: 7px;
+      transition: box-shadow .15s, transform .12s;
+      animation: fadeUp .22s ease-out both;
+    }
+    .card:hover {
+      box-shadow: var(--shadow);
+      transform: translateX(3px);
+    }
+
+    .card-top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 7px;
+    }
+    .badge {
+      font-size: .62rem; font-weight: 700; letter-spacing: .04em;
+      text-transform: uppercase; padding: 2px 8px; border-radius: 4px;
+      color: #fff;
+    }
+    .card-time {
+      font-size: .7rem; color: var(--text-3); font-variant-numeric: tabular-nums;
+    }
+
+    .card-title {
+      font-size: .93rem; font-weight: 600; line-height: 1.4;
+      color: var(--text); display: block; margin-bottom: 5px;
+    }
+    .card-title:hover { color: var(--accent); }
+
+    .card-summary {
+      font-size: .8rem; color: var(--text-2); line-height: 1.5;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; margin-bottom: 7px;
+    }
+
+    .card-link {
+      font-size: .72rem; color: var(--text-3);
+      display: inline-flex; align-items: center; gap: 3px;
+      transition: color .12s;
+    }
+    .card-link:hover { color: var(--accent); }
+
+    /* ── Empty / No-results ─────────────────────────────────────────── */
+    .empty {
+      text-align: center; padding: 80px 20px; color: var(--text-3);
+    }
+    .empty .ico   { font-size: 2.4rem; margin-bottom: 10px; }
+    .empty h3     { font-size: .95rem; color: var(--text-2); margin-bottom: 5px; }
+    .empty p      { font-size: .82rem; }
+
+    #no-results {
+      display: none; text-align: center; padding: 40px 20px;
+      color: var(--text-3); font-size: .85rem;
+    }
+
+    /* ── Toast ───────────────────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(80px);
+      background: #1A2035; color: #E8E5DC; padding: 11px 20px;
+      border-radius: 10px; font-size: .82rem; z-index: var(--z-toast);
+      transition: transform .25s cubic-bezier(.34,1.56,.64,1), opacity .2s;
+      opacity: 0; pointer-events: none; white-space: nowrap;
+      box-shadow: 0 4px 20px rgba(0,0,0,.25);
+    }
+    #toast.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+
+    /* ── Animation ───────────────────────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(5px) translateX(0); }
+      to   { opacity: 1; transform: translateY(0) translateX(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .card { animation: none; }
+      .card, .tab-btn, .btn-refresh, .pill, .card-link { transition: none; }
+    }
+
+    /* ── Hidden (filtered) ───────────────────────────────────────────── */
+    .card.off       { display: none; }
+    .dg.dg-empty .dg-header { display: none; }
+    .dg.dg-empty    { margin-bottom: 0; }
+
+    /* ═══════════════════════════════════════════════════════════════
+       ── Analytics section ──────────────────────────────────────── */
+    #analytics-section { display: none; }
+
+    /* Summary prose strip */
+    .a-summary-wrap {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .a-summary {
+      max-width: 900px; margin: 0 auto; padding: 13px 20px;
+      font-size: .88rem; color: var(--text-2); line-height: 1.55;
+    }
+    .a-summary strong { color: var(--text); font-weight: 600; }
+
+    /* Charts grid */
+    .a-main {
+      max-width: 900px; margin: 0 auto;
+      padding: 22px 20px 80px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+
+    .chart-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 18px 20px 16px;
+    }
+
+    .chart-head {
+      display: flex; align-items: baseline; gap: 8px;
+      margin-bottom: 14px;
+    }
+    .chart-title {
+      font-size: .88rem; font-weight: 700; color: var(--text);
+    }
+    .chart-sub {
+      font-size: .73rem; color: var(--text-3);
+    }
+
+    .chart-canvas-wrap {
+      position: relative;
+    }
+    .chart-canvas-wrap.h200 { height: 200px; }
+    .chart-canvas-wrap.h240 { height: 240px; }
+
+    /* Two-column layout for sources + destinations */
+    .chart-pair {
+      display: grid;
+      grid-template-columns: 5fr 7fr;
+      gap: 16px;
+    }
+
+    /* Empty state inside chart box */
+    .chart-empty {
+      font-size: .82rem; color: var(--text-3);
+      padding: 32px 0; text-align: center;
+    }
+
+    /* Dark narrative block */
+    .a-narrative {
+      background: var(--header-bg);
+      border-radius: var(--r);
+      padding: 20px 24px;
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .a-narrative p {
+      font-size: .87rem; color: rgba(232,229,220,.75);
+      line-height: 1.6;
+    }
+    .a-narrative strong { color: #E8E5DC; font-weight: 600; }
+    .a-narrative .trend-up    { color: #34D399; font-weight: 600; }
+    .a-narrative .trend-down  { color: #F87171; font-weight: 600; }
+    .a-narrative .trend-stable{ color: rgba(232,229,220,.65); font-weight: 600; }
+
+    /* ── Responsive ──────────────────────────────────────────────────── */
+    @media (max-width: 620px) {
+      .h-top  { flex-direction: column; align-items: flex-start; }
+      .h-right { width: 100%; justify-content: space-between; }
+      .search-input { width: 140px; }
+      .card   { padding: 11px 13px; }
+      .chart-pair { grid-template-columns: 1fr; }
+      .chart-canvas-wrap.h200 { height: 160px; }
+      .chart-canvas-wrap.h240 { height: 200px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────────────── -->
+<header>
+  <div class="h-inner">
+    <div class="h-top">
+      <div class="h-logo">
+        <div class="h-logo-icon">✈️</div>
+        <div>
+          <h1>Мониторинг настроений путешественников</h1>
+          <p>Россия · Открытые источники · Последние 30 дней</p>
+        </div>
+      </div>
+      <div class="h-right">
+        <div class="h-meta">
+          Обновлено<br>{{ last_update }}
+        </div>
+        <button class="btn-refresh" id="btnRefresh" onclick="doRefresh()">
+          ↻ Обновить
+        </button>
+      </div>
+    </div>
+    <div class="h-stats">
+      <span><strong id="cntShown">{{ total }}</strong> материалов за 30 дней</span>
+      {% if sources %}
+      <span>Источники: <strong>{{ sources|length }}</strong></span>
+      {% endif %}
+    </div>
+    <!-- Tab navigation -->
+    <div class="tab-nav">
+      <div class="tab-list">
+        <button class="tab-btn active" data-tab="feed" onclick="switchTab('feed', this)">
+          Лента
+        </button>
+        <button class="tab-btn" data-tab="analytics" onclick="switchTab('analytics', this)">
+          Аналитика
+        </button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ── Feed section ────────────────────────────────────────────────── -->
+<div id="feed-section">
+
+  <div class="filter-bar">
+    <div class="f-inner">
+      <span class="f-label">Фильтр</span>
+      <div class="pills" id="pills">
+        <span class="pill is-active" data-src="all"
+              style="background:#141927; border-color:#141927; color:#fff;"
+              onclick="filterSrc('all',this)">
+          Все источники
+        </span>
+        {% for src in sources %}
+        <span class="pill" data-src="{{ src }}" data-col="{{ source_colors[src] }}"
+              onclick="filterSrc('{{ src }}',this)"
+              style="border-color:{{ source_colors[src] }}; color:{{ source_colors[src] }};">
+          {{ src }}
+        </span>
+        {% endfor %}
+      </div>
+      <div class="search-wrap">
+        <span class="search-icon">🔍</span>
+        <input class="search-input" id="searchInput" type="text"
+               placeholder="Поиск..." oninput="doSearch()">
+      </div>
+    </div>
+  </div>
+
+  <main>
+    {% if not groups %}
+    <div class="empty">
+      <div class="ico">📭</div>
+      <h3>Данные ещё не загружены</h3>
+      <p>Нажмите «Обновить» — загружу публикации из RSS-лент</p>
+    </div>
+    {% else %}
+
+    <div id="no-results">
+      🔍 Ничего не найдено — попробуйте изменить запрос или фильтр
+    </div>
+
+    {% for date_str, articles in groups %}
+    <div class="dg" data-date="{{ date_str }}">
+      <div class="dg-header">
+        <span class="dg-date">{{ date_str }}</span>
+        <span class="dg-line"></span>
+        <span class="dg-count" id="dc-{{ loop.index }}">{{ articles|length }} материалов</span>
+      </div>
+
+      {% for a in articles %}
+      <div class="card" data-src="{{ a.source }}"
+           data-txt="{{ a.title|lower }} {{ (a.summary or '')|lower }}"
+           style="--sc: {{ a.source_color }}">
+        <div class="card-top">
+          <span class="badge" style="background:{{ a.source_color }}">{{ a.source }}</span>
+          <span class="card-time">{{ a.time }}</span>
+        </div>
+        <a class="card-title" href="{{ a.url }}" target="_blank" rel="noopener noreferrer">
+          {{ a.title }}
+        </a>
+        {% if a.summary and a.summary|length > 30 and a.summary[:80] != a.title[:80] %}
+        <p class="card-summary">{{ a.summary }}</p>
+        {% endif %}
+        <a class="card-link" href="{{ a.url }}" target="_blank" rel="noopener noreferrer">
+          Открыть источник ↗
+        </a>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+
+    {% endif %}
+  </main>
+
+</div><!-- /#feed-section -->
+
+<!-- ── Analytics section ───────────────────────────────────────────── -->
+<section id="analytics-section">
+
+  <!-- Summary prose — server-rendered, no FOUC -->
+  <div class="a-summary-wrap">
+    <p class="a-summary">
+      За последние 30 дней собрано
+      <strong>{{ analytics.insights.total }} {{ plural(analytics.insights.total, 'материал', 'материала', 'материалов') }}</strong>
+      из <strong>{{ analytics.insights.sources_count }} {{ plural(analytics.insights.sources_count, 'источника', 'источников', 'источников') }}</strong>
+      ({{ analytics.insights.days_covered }} из 30 дней с публикациями).
+      В среднем <strong>{{ analytics.insights.avg_per_day }} в день</strong>.
+      Активность <strong>{{ analytics.insights.trend_label }}</strong>.
+    </p>
+  </div>
+
+  <div class="a-main">
+
+    <!-- Daily trend chart -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <span class="chart-title">Публикации по дням</span>
+        <span class="chart-sub">последние 30 дней</span>
+      </div>
+      <div class="chart-canvas-wrap h200">
+        <canvas id="chartDaily"></canvas>
+      </div>
+    </div>
+
+    <!-- Two-column: sources + destinations -->
+    <div class="chart-pair">
+
+      <div class="chart-box">
+        <div class="chart-head">
+          <span class="chart-title">По источникам</span>
+        </div>
+        <div class="chart-canvas-wrap h240">
+          <canvas id="chartSources"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-box">
+        <div class="chart-head">
+          <span class="chart-title">Упомянутые направления</span>
+          <span class="chart-sub">по числу заголовков</span>
+        </div>
+        {% if analytics.destinations %}
+        <div class="chart-canvas-wrap h240">
+          <canvas id="chartDest"></canvas>
+        </div>
+        {% else %}
+        <p class="chart-empty">
+          Пока не упомянуты — обновите ленту, данные накапливаются
+        </p>
+        {% endif %}
+      </div>
+
+    </div>
+
+    <!-- Written insights (dark block) -->
+    {% if analytics.insights.total > 0 %}
+    <div class="a-narrative">
+      {% if analytics.insights.peak_date %}
+      <p>
+        Пик активности — <strong>{{ analytics.insights.peak_date }}</strong>:
+        {{ analytics.insights.peak_count }}
+        {{ plural(analytics.insights.peak_count, 'материал', 'материала', 'материалов') }} за сутки.
+      </p>
+      {% endif %}
+      <p>
+        Динамика за последнюю неделю:
+        {% if analytics.insights.trend == 'up' %}
+        <span class="trend-up">активность растёт ↗</span> по сравнению с предыдущей неделей.
+        {% elif analytics.insights.trend == 'down' %}
+        <span class="trend-down">активность снижается ↘</span> по сравнению с предыдущей неделей.
+        {% else %}
+        <span class="trend-stable">держится на стабильном уровне →</span>.
+        {% endif %}
+      </p>
+      {% if analytics.insights.top_destination %}
+      <p>
+        Чаще всего в заголовках упоминается направление: <strong>{{ analytics.insights.top_destination }}</strong>.
+      </p>
+      {% endif %}
+      {% if analytics.insights.top_source %}
+      <p>
+        Наиболее активный источник: <strong>{{ analytics.insights.top_source }}</strong>
+        — {{ analytics.insights.top_source_count }}
+        {{ plural(analytics.insights.top_source_count, 'публикация', 'публикации', 'публикаций') }}.
+      </p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+  </div>
+</section>
+
+<!-- ── Toast ───────────────────────────────────────────────────────── -->
+<div id="toast"></div>
+
+<!-- Analytics data for charts -->
+<script>const ANALYTICS = {{ analytics_json | safe }};</script>
+
+<script>
+  /* ─────────────────────────────────────────────────────────────────
+     Tab switching
+  ───────────────────────────────────────────────────────────────── */
+  let chartsInit = false;
+
+  function switchTab(name, el) {
+    document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
+    el.classList.add('active');
+
+    const feedSection      = document.getElementById('feed-section');
+    const analyticsSection = document.getElementById('analytics-section');
+
+    if (name === 'feed') {
+      feedSection.style.display      = '';
+      analyticsSection.style.display = 'none';
+    } else {
+      feedSection.style.display      = 'none';
+      analyticsSection.style.display = 'block';
+      if (typeof Chart !== 'undefined') initCharts();
+    }
+  }
+
+  /* ─────────────────────────────────────────────────────────────────
+     Chart.js initialisation (lazy — only on first analytics open)
+  ───────────────────────────────────────────────────────────────── */
+  const MONTHS_SHORT = ['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
+
+  function fmtDate(iso) {
+    const [, m, d] = iso.split('-');
+    return `${parseInt(d)} ${MONTHS_SHORT[parseInt(m) - 1]}`;
+  }
+
+  // Center-text plugin for the doughnut
+  const centerTextPlugin = {
+    id: 'centerText',
+    afterDraw(chart) {
+      if (chart.config.type !== 'doughnut') return;
+      const { ctx, chartArea } = chart;
+      if (!chartArea) return;
+      const cx = (chartArea.left + chartArea.right) / 2;
+      const cy = (chartArea.top + chartArea.bottom) / 2;
+      const total = chart.data.datasets[0].data.reduce((a, b) => a + b, 0);
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `bold 17px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.fillStyle = '#1A1A1A';
+      ctx.fillText(total, cx, cy - 7);
+      ctx.font = `10px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.fillStyle = '#909090';
+      ctx.fillText('материалов', cx, cy + 9);
+      ctx.restore();
+    },
+  };
+
+  function initCharts() {
+    if (chartsInit) return;
+    chartsInit = true;
+
+    const fontFamily = getComputedStyle(document.body).fontFamily;
+    Chart.defaults.font.family = fontFamily;
+    Chart.defaults.font.size   = 11;
+    Chart.defaults.color       = '#909090';
+
+    const tooltipDefaults = {
+      backgroundColor: '#141927',
+      padding: 10,
+      cornerRadius: 7,
+      titleFont: { size: 11 },
+      bodyFont: { size: 12, weight: '600' },
+    };
+
+    /* ── Daily bar chart ───────────────────────────────────────── */
+    new Chart(document.getElementById('chartDaily'), {
+      type: 'bar',
+      data: {
+        labels: ANALYTICS.daily.map(d => fmtDate(d.date)),
+        datasets: [{
+          data: ANALYTICS.daily.map(d => d.count),
+          backgroundColor: '#0891B2',
+          hoverBackgroundColor: '#0E7490',
+          borderRadius: 3,
+          borderSkipped: false,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            ...tooltipDefaults,
+            callbacks: { label: ctx => ` ${ctx.raw} материалов` },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              maxRotation: 0,
+              font: { size: 10 },
+              maxTicksLimit: 10,
+            },
+          },
+          y: {
+            grid: { color: '#E3E1D9' },
+            border: { dash: [3, 2], display: false },
+            ticks: { stepSize: 1, precision: 0 },
+          },
+        },
+      },
+    });
+
+    /* ── Sources doughnut ─────────────────────────────────────── */
+    new Chart(document.getElementById('chartSources'), {
+      type: 'doughnut',
+      plugins: [centerTextPlugin],
+      data: {
+        labels: ANALYTICS.sources.map(s => s.name),
+        datasets: [{
+          data:            ANALYTICS.sources.map(s => s.count),
+          backgroundColor: ANALYTICS.sources.map(s => s.color),
+          borderWidth: 2,
+          borderColor: '#fff',
+          hoverBorderWidth: 2,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '62%',
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              font: { size: 10.5 },
+              padding: 10,
+              boxWidth: 9,
+              boxHeight: 9,
+              borderRadius: 2,
+              useBorderRadius: true,
+            },
+          },
+          tooltip: {
+            ...tooltipDefaults,
+            callbacks: { label: ctx => ` ${ctx.label}: ${ctx.raw}` },
+          },
+        },
+      },
+    });
+
+    /* ── Destinations horizontal bar ──────────────────────────── */
+    const destCanvas = document.getElementById('chartDest');
+    if (destCanvas && ANALYTICS.destinations.length > 0) {
+      new Chart(destCanvas, {
+        type: 'bar',
+        data: {
+          labels: ANALYTICS.destinations.map(d => d.name),
+          datasets: [{
+            data: ANALYTICS.destinations.map(d => d.count),
+            backgroundColor: '#7C3AED',
+            hoverBackgroundColor: '#6D28D9',
+            borderRadius: 3,
+            borderSkipped: false,
+          }],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...tooltipDefaults,
+              callbacks: { label: ctx => ` ${ctx.raw} упоминаний` },
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: '#E3E1D9' },
+              border: { dash: [3, 2], display: false },
+              ticks: { stepSize: 1, precision: 0 },
+            },
+            y: {
+              grid: { display: false },
+              ticks: { font: { size: 11.5 } },
+            },
+          },
+        },
+      });
+    }
+  }
+
+  /* ─────────────────────────────────────────────────────────────────
+     Feed filter by source
+  ───────────────────────────────────────────────────────────────── */
+  let activeSrc = 'all';
+  let searchQ   = '';
+
+  function filterSrc(src, el) {
+    activeSrc = src;
+
+    document.querySelectorAll('.pill').forEach(p => {
+      p.classList.remove('is-active');
+      const col = p.dataset.col;
+      if (col) {
+        p.style.background  = '';
+        p.style.color       = col;
+        p.style.borderColor = col;
+      } else {
+        p.style.background  = '';
+        p.style.color       = '';
+        p.style.borderColor = '';
+      }
+    });
+
+    el.classList.add('is-active');
+    if (src === 'all') {
+      el.style.background  = '#141927';
+      el.style.color       = '#fff';
+      el.style.borderColor = '#141927';
+    } else {
+      const col = el.dataset.col;
+      el.style.background  = col;
+      el.style.color       = '#fff';
+      el.style.borderColor = col;
+    }
+
+    applyFilters();
+  }
+
+  function doSearch() {
+    searchQ = document.getElementById('searchInput').value.toLowerCase().trim();
+    applyFilters();
+  }
+
+  function applyFilters() {
+    let shown = 0;
+
+    document.querySelectorAll('.dg').forEach(dg => {
+      let dgShown = 0;
+      dg.querySelectorAll('.card').forEach(card => {
+        const srcOk  = activeSrc === 'all' || card.dataset.src === activeSrc;
+        const textOk = !searchQ   || card.dataset.txt.includes(searchQ);
+        if (srcOk && textOk) {
+          card.classList.remove('off');
+          dgShown++;
+          shown++;
+        } else {
+          card.classList.add('off');
+        }
+      });
+      dg.classList.toggle('dg-empty', dgShown === 0);
+      const cnt = dg.querySelector('[id^="dc-"]');
+      if (cnt) cnt.textContent = dgShown + ' ' + plural(dgShown, 'материал','материала','материалов');
+    });
+
+    document.getElementById('cntShown').textContent = shown;
+    const nr = document.getElementById('no-results');
+    if (nr) nr.style.display = shown === 0 ? 'block' : 'none';
+  }
+
+  function plural(n, a, b, c) {
+    const mod10 = n % 10, mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return a;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return b;
+    return c;
+  }
+
+  /* ─────────────────────────────────────────────────────────────────
+     Refresh
+  ───────────────────────────────────────────────────────────────── */
+  async function doRefresh() {
+    const btn = document.getElementById('btnRefresh');
+    btn.disabled    = true;
+    btn.textContent = '⏳ Загружаю...';
+    showToast('Загружаю RSS-источники…');
+
+    try {
+      const r    = await fetch('/api/refresh', { method: 'POST' });
+      const data = await r.json();
+      if (data.status === 'ok') {
+        showToast(`✓ Готово: +${data.new} новых, всего ${data.total}`);
+        setTimeout(() => location.reload(), 1400);
+      } else {
+        showToast('✗ Ошибка: ' + data.message, true);
+        btn.disabled    = false;
+        btn.textContent = '↻ Обновить';
+      }
+    } catch (e) {
+      showToast('✗ Нет связи с сервером', true);
+      btn.disabled    = false;
+      btn.textContent = '↻ Обновить';
+    }
+  }
+
+  let toastTimer;
+  function showToast(msg, isErr) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.style.background = isErr ? '#9B1C1C' : '#141927';
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), isErr ? 4000 : 2500);
+  }
+
+  /* ─────────────────────────────────────────────────────────────────
+     Init: Chart.js may load after DOMContentLoaded (defer attribute)
+     so we retry once it's available when analytics tab is opened.
+  ───────────────────────────────────────────────────────────────── */
+  // Nothing to init on load — charts lazy-initialize on tab open.
+</script>
+</body>
+</html>
