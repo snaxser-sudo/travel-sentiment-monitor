@@ -3,6 +3,9 @@
 import json
 import os
 import sys
+
+from dotenv import load_dotenv
+load_dotenv()
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
 

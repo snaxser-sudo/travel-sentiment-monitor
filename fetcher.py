@@ -1,17 +1,14 @@
 """RSS fetcher for Russian travel sentiment monitoring."""
 
+import os
 import re
-import sqlite3
 import email.utils
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import feedparser
+import psycopg2
+import psycopg2.extras
 import requests
-
-DB_PATH = Path(__file__).parent / "data" / "articles.db"
-
-MOSCOW_TZ = timezone(timedelta(hours=3))
 
 MONTHS_RU = {
     1: "января", 2: "февраля", 3: "марта", 4: "апреля",
@@ -19,8 +16,10 @@ MONTHS_RU = {
     9: "сентября", 10: "октября", 11: "ноября", 12: "декабря",
 }
 
+MOSCOW_TZ = timezone(timedelta(hours=3))
+
+
 def _gnews(query: str) -> str:
-    """Build Google News RSS URL for a search query (Russian)."""
     from urllib.parse import quote
     return (
         f"https://news.google.com/rss/search"
@@ -29,7 +28,6 @@ def _gnews(query: str) -> str:
 
 
 FEEDS = [
-    # ── Планы и намерения россиян ──────────────────────────────────
     {
         "url": _gnews("россияне планируют поехать куда отдыхать 2026"),
         "name": "Google·планы",
@@ -42,7 +40,6 @@ FEEDS = [
         "color": "#7C3AED",
         "all_travel": True,
     },
-    # ── Направления и тренды ───────────────────────────────────────
     {
         "url": _gnews("популярные направления россияне куда едут рейтинг"),
         "name": "Google·направления",
@@ -55,14 +52,12 @@ FEEDS = [
         "color": "#D97706",
         "all_travel": True,
     },
-    # ── Авиа и цены ───────────────────────────────────────────────
     {
         "url": _gnews("авиабилеты цены спрос россияне бронируют летят"),
         "name": "Google·авиа",
         "color": "#DC2626",
         "all_travel": True,
     },
-    # ── Деловые СМИ (аналитика, статистика) ─────────────────────
     {
         "url": "https://www.kommersant.ru/RSS/news.xml",
         "name": "Коммерсантъ",
@@ -79,7 +74,6 @@ FEEDS = [
     },
 ]
 
-# Широкие ключевые слова — для Google News (already topic-filtered)
 KEYWORDS = [
     "туризм", "туристы", "туристов", "туристам", "туристическ",
     "туроператор", "турагент", "турпоток", "турсезон",
@@ -97,7 +91,6 @@ KEYWORDS = [
     "популярные направления", "рейтинг направлений",
 ]
 
-# Строгие ключевые слова — только для деловых СМИ с title_only
 KEYWORDS_STRICT = [
     "туризм", "туристы", "туристов",
     "туроператор", "турагент", "турпоток",
@@ -117,6 +110,17 @@ _HEADERS = {
 }
 
 
+def _get_conn():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL not set. "
+            "Create a .env file with DATABASE_URL=postgresql://... "
+            "or set the environment variable."
+        )
+    return psycopg2.connect(url)
+
+
 def strip_html(text: str) -> str:
     text = re.sub(r"<[^>]+>", " ", text)
     for ent, ch in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"),
@@ -126,9 +130,6 @@ def strip_html(text: str) -> str:
 
 
 def is_relevant(title: str, summary: str, title_only: bool = False) -> bool:
-    """Check if article is relevant to travel topics.
-    title_only=True uses headline only + stricter keyword set.
-    """
     if title_only:
         text = title.lower()
         return any(kw in text for kw in KEYWORDS_STRICT)
@@ -157,21 +158,24 @@ def parse_date(entry) -> str:
 
 
 def init_db() -> None:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS articles (
-                id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                title        TEXT NOT NULL,
-                summary      TEXT,
-                url          TEXT UNIQUE NOT NULL,
-                source       TEXT NOT NULL,
-                source_color TEXT DEFAULT '#4B5563',
-                published_at TEXT NOT NULL,
-                created_at   TEXT DEFAULT (datetime('now'))
-            )
-        """)
+    conn = _get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS articles (
+                    id           SERIAL PRIMARY KEY,
+                    title        TEXT NOT NULL,
+                    summary      TEXT,
+                    url          TEXT UNIQUE NOT NULL,
+                    source       TEXT NOT NULL,
+                    source_color TEXT DEFAULT '#4B5563',
+                    published_at TEXT NOT NULL,
+                    created_at   TIMESTAMPTZ DEFAULT NOW()
+                )
+            """)
         conn.commit()
+    finally:
+        conn.close()
 
 
 def fetch_all_news() -> int:
@@ -179,60 +183,61 @@ def fetch_all_news() -> int:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     new_count = 0
 
-    with sqlite3.connect(DB_PATH) as conn:
-        for feed_info in FEEDS:
-            name = feed_info["name"]
-            print(f"  → {name}...", end=" ", flush=True)
-            try:
+    conn = _get_conn()
+    try:
+        with conn.cursor() as cur:
+            for feed_info in FEEDS:
+                name = feed_info["name"]
+                print(f"  → {name}...", end=" ", flush=True)
                 try:
-                    resp = requests.get(feed_info["url"], headers=_HEADERS, timeout=12)
-                except requests.exceptions.SSLError:
-                    resp = requests.get(feed_info["url"], headers=_HEADERS,
-                                        timeout=12, verify=False)
-                resp.raise_for_status()
-                feed = feedparser.parse(resp.content)
-                added = 0
-
-                for entry in feed.entries:
-                    title = strip_html(entry.get("title", "")).strip()
-                    if not title:
-                        continue
-
-                    summary = strip_html(
-                        entry.get("summary", entry.get("description", ""))
-                    )[:500]
-
-                    url = entry.get("link", "").strip()
-                    if not url:
-                        continue
-
-                    published = parse_date(entry)
-                    if published < cutoff:
-                        continue
-
-                    if not feed_info["all_travel"] and not is_relevant(
-                        title, summary, title_only=feed_info.get("title_only", False)):
-                        continue
-
                     try:
-                        conn.execute(
-                            """INSERT OR IGNORE INTO articles
-                               (title, summary, url, source, source_color, published_at)
-                               VALUES (?, ?, ?, ?, ?, ?)""",
-                            (title, summary, url,
-                             name, feed_info["color"], published),
-                        )
-                        if conn.execute("SELECT changes()").fetchone()[0]:
-                            added += 1
-                            new_count += 1
-                    except Exception:
-                        pass
+                        resp = requests.get(feed_info["url"], headers=_HEADERS, timeout=12)
+                    except requests.exceptions.SSLError:
+                        resp = requests.get(feed_info["url"], headers=_HEADERS,
+                                            timeout=12, verify=False)
+                    resp.raise_for_status()
+                    feed = feedparser.parse(resp.content)
+                    added = 0
 
-                conn.commit()
-                print(f"+{added}")
+                    for entry in feed.entries:
+                        title = strip_html(entry.get("title", "")).strip()
+                        if not title:
+                            continue
+                        summary = strip_html(
+                            entry.get("summary", entry.get("description", ""))
+                        )[:500]
+                        url = entry.get("link", "").strip()
+                        if not url:
+                            continue
+                        published = parse_date(entry)
+                        if published < cutoff:
+                            continue
+                        if not feed_info["all_travel"] and not is_relevant(
+                            title, summary, title_only=feed_info.get("title_only", False)
+                        ):
+                            continue
 
-            except Exception as exc:
-                print(f"ошибка ({exc})")
+                        try:
+                            cur.execute(
+                                """INSERT INTO articles
+                                   (title, summary, url, source, source_color, published_at)
+                                   VALUES (%s, %s, %s, %s, %s, %s)
+                                   ON CONFLICT (url) DO NOTHING""",
+                                (title, summary, url, name, feed_info["color"], published),
+                            )
+                            if cur.rowcount:
+                                added += 1
+                                new_count += 1
+                        except Exception:
+                            conn.rollback()
+
+                    conn.commit()
+                    print(f"+{added}")
+
+                except Exception as exc:
+                    print(f"ошибка ({exc})")
+    finally:
+        conn.close()
 
     return new_count
 
@@ -240,16 +245,19 @@ def fetch_all_news() -> int:
 def get_articles(days: int = 30) -> list[dict]:
     init_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            """SELECT title, summary, url, source, source_color, published_at
-               FROM articles
-               WHERE published_at >= ?
-               ORDER BY published_at DESC""",
-            (cutoff,),
-        ).fetchall()
-    return [dict(r) for r in rows]
+    conn = _get_conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                """SELECT title, summary, url, source, source_color, published_at
+                   FROM articles
+                   WHERE published_at >= %s
+                   ORDER BY published_at DESC""",
+                (cutoff,),
+            )
+            return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 def format_date_ru(dt: datetime) -> str:
